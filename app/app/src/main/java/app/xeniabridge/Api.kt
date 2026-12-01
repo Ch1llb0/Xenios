@@ -75,12 +75,36 @@ object Api {
         chosen = null
     }
 
-    private fun reachable(base: String): Boolean = try {
+    /**
+     * Erreichbare Adresse des Servers oder null: im WLAN zuerst die lokale (kurz), sonst die Cloudflare-Adresse, zuletzt
+     * die lokale noch einmal mit mehr Geduld. Jede Adresse wird höchstens zweimal gefragt; eine gerade erst geprüfte
+     * (2 min) gilt ohne neue Prüfung, außer bei fresh.
+     */
+    fun reachableBase(context: Context, fresh: Boolean): String? {
+        val prefs = Prefs(context)
+        val local = prefs.localUrl?.takeIf { it.isNotBlank() }
+        val remote = prefs.baseUrl?.takeIf { it.isNotBlank() }
+        val c = chosen
+        if (!fresh && c != null && System.currentTimeMillis() < c.second && (c.first == local || c.first == remote)) return c.first
+        val pick = when {
+            local != null && reachable(local) -> local
+            remote != null && reachable(remote, 3000, 4000) -> remote
+            local != null && reachable(local, 3000, 4000) -> local
+            else -> null
+        }
+        chosen = pick?.let { it to System.currentTimeMillis() + 120_000 }
+        return pick
+    }
+
+    /** Antwortet der Server überhaupt (lokal oder über die Cloudflare-Adresse)? Für den Bildschirm „Keine Verbindung“. */
+    fun serverReachable(context: Context): Boolean = Prefs(context).bases.any { reachable(it, 3000, 4000) }
+
+    fun reachable(base: String, connectMs: Int = 1200, readMs: Int = 1500): Boolean = try {
         val conn = URL(base.trimEnd('/') + "/healthz").openConnection() as HttpURLConnection
         LocalTls.prepare(conn)
         try {
-            conn.connectTimeout = 1200
-            conn.readTimeout = 1500
+            conn.connectTimeout = connectMs
+            conn.readTimeout = readMs
             conn.responseCode == 200
         } finally {
             conn.disconnect()
@@ -225,6 +249,23 @@ object Api {
 
     fun logout(base: String, token: String) {
         try { call(base, "POST", "/auth/logout", null, token) } catch (_: Exception) { }
+    }
+
+    /**
+     * Fehlerbild für Widgets: (Überschrift, Ursache). Unterscheidet, ob der Server oder die Maschine nicht antwortet –
+     * der Server meldet eine nicht erreichbare Maschine mit 502 „Maschine nicht erreichbar …“.
+     * direct: Direkt-Modus (kein Server, die App spricht die Maschine selbst an).
+     */
+    fun problem(e: Throwable, direct: Boolean): Pair<String, String> {
+        val noConn = "Keine Verbindung"
+        return when {
+            e is ApiException && e.status == 502 && (e.message ?: "").startsWith("Maschine") -> noConn to "Maschine nicht erreichbar"
+            e is ApiException && e.status in SERVER_DOWN -> noConn to "Server nicht erreichbar"
+            e is javax.net.ssl.SSLException -> noConn to "Zertifikat des Servers passt nicht"
+            e is ApiException -> "Fehler" to (e.message ?: "Fehler ${e.status}")
+            e is IOException -> noConn to (if (direct) "Maschine nicht erreichbar" else "Server nicht erreichbar")
+            else -> "Fehler" to (e.message ?: e.javaClass.simpleName)
+        }
     }
 
     fun message(e: Throwable): String = when (e) {

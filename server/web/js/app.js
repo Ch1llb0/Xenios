@@ -142,7 +142,8 @@ export function sendAppTheme() {
       el.remove();
       return [k, c];
     }).filter(([, c]) => c));
-    const out = { mode: localStorageGet('theme') || 'system', palette, mano: palette !== 'material', noSteamOn: localStorageGet('powerNoSteam') === '1' };
+    const out = { mode: localStorageGet('theme') || 'system', palette, mano: palette !== 'material', noSteamOn: localStorageGet('powerNoSteam') === '1',
+      accent: localStorageGet('accent') || '', activeColor: localStorageGet('activeColor') || '' };
     for (const mode of ['light', 'dark']) {
       root.dataset.theme = mode;
       const gauge = gaugeChoice(palette) || (mode === 'dark' ? 'black' : 'white');
@@ -374,6 +375,7 @@ export function setTabs(tabs, active, onSelect) {
 
 function render() {
   if (location.pathname === '/dashboard') return navigate('/', { replace: true });
+  try { paintConnHint(); } catch { /* vor dem Start noch nicht bereit */ } // Sperre ohne Server gilt nicht in den Einstellungen
   const moved = MOVED[location.pathname + location.hash] || MOVED[location.pathname];
   if (moved) return navigate(moved, { replace: true });
   const want = ROUTES.find((r) => r.path === location.pathname);
@@ -461,6 +463,39 @@ subscribe(() => {
   const m = store.machine;
   dot.className = 'conn-dot ' + (!store.connected ? 'bad' : m && !m.online ? 'warn' : 'ok');
   dot.title = !store.connected ? 'Keine Verbindung zum Server' : m && !m.online ? 'Maschine nicht erreichbar' : 'Verbunden';
+});
+
+// Keine Verbindung: deutlicher Hinweis oben auf jeder Seite (der Punkt oben rechts allein fällt kaum auf).
+// Server weg (Live-Verbindung länger als 3 s getrennt) bzw. Maschine antwortet dem Server nicht.
+let connHintKey = '';
+let connLostTimer = 0;
+let connLostSince = 0;
+function paintConnHint() {
+  const box = $('conn-hint');
+  const m = store.machine;
+  const serverLost = window.__authed && !store.connected && connLostSince && Date.now() - connLostSince >= 3000;
+  const machineLost = window.__authed && store.connected && m && m.online === false;
+  const key = serverLost ? 'server' : machineLost ? 'machine' : '';
+  // ohne Server: Inhalt abgeblendet und gesperrt (die Werte sind nicht aktuell, Tipps kämen nicht an) – außer in den
+  // Einstellungen: Darstellung, Leiste, App-Verbindung usw. gelten für dieses Gerät und bleiben bedienbar
+  document.body.classList.toggle('no-conn', Boolean(serverLost) && !location.pathname.startsWith('/einstellungen'));
+  if (key === connHintKey) return;
+  connHintKey = key;
+  box.hidden = !key;
+  if (!key) return box.replaceChildren();
+  const retry = serverLost ? h('button', { class: 'btn tonal', type: 'button', onclick: () => { disconnect(); connect(); } }, 'Jetzt neu verbinden') : null;
+  box.replaceChildren(h('div', { class: 'note warn' }, icon('warn', 's18'), h('div', { class: 'grow' },
+    h('div', { class: 'conn-title' }, serverLost ? 'Keine Verbindung zum Server' : 'Keine Verbindung zur Maschine'),
+    h('div', {}, serverLost
+      ? (directMode ? 'Die App erreicht die Maschine nicht.' : 'Die angezeigten Werte sind nicht aktuell. Xenios verbindet sich von selbst neu, sobald der Server wieder erreichbar ist.')
+      : 'Die Maschine antwortet nicht – ausgeschaltet, ohne Strom oder nicht im WLAN? Xenios versucht es weiter.'),
+    retry)));
+}
+subscribe(() => {
+  // im Hintergrund trennt die App absichtlich (siehe api.js): das ist kein Verbindungsverlust
+  if (store.connected || document.visibilityState === 'hidden') { connLostSince = 0; clearTimeout(connLostTimer); }
+  else if (!connLostSince) { connLostSince = Date.now(); clearTimeout(connLostTimer); connLostTimer = setTimeout(paintConnHint, 3100); }
+  paintConnHint();
 });
 
 // Eingestelltes Modell passt nicht zur Maschine (Erkennung wie beim Verbindungstest): Hinweis oben auf jeder Seite,
@@ -560,12 +595,27 @@ const DESIGN_PREVIEW = {
     + '<rect x="8" y="52" width="50" height="9" rx="2" fill="#f5862f"/><rect x="62" y="52" width="50" height="9" rx="2" fill="#4a4e57"/><rect y="65" width="120" height="15" fill="#383c44"/>'
     + '<circle cx="15" cy="72.5" r="2.4" fill="#f5862f"/><circle cx="37" cy="72.5" r="2.4" fill="#c9ccd3"/><circle cx="60" cy="72.5" r="2.4" fill="#c9ccd3"/><circle cx="83" cy="72.5" r="2.4" fill="#c9ccd3"/><circle cx="105" cy="72.5" r="2.4" fill="#c9ccd3"/></svg>',
 };
+function adoptAppTheme() {
+  let saved = null;
+  try { saved = JSON.parse(window.XeniaApp?.savedTheme?.() || 'null'); } catch { /* ältere App */ }
+  if (!saved || !['material', 'xenia'].includes(saved.palette)) return false;
+  localStorageSet('uiStyle', saved.palette);
+  if (['light', 'dark', 'system'].includes(saved.mode)) localStorageSet('theme', saved.mode);
+  if (saved.accent) localStorageSet('accent', saved.accent);
+  if (saved.activeColor) localStorageSet('activeColor', saved.activeColor);
+  localStorageSet('designChosen', '1');
+  applyTheme();
+  return true;
+}
+
 function chooseDesignOnce() {
   if (localStorageGet('designChosen')) return Promise.resolve();
   if (localStorageGet('uiStyle')) {
     localStorageSet('designChosen', '1');
     return Promise.resolve();
   }
+  // Android-App: Design, das die App schon kennt (z. B. im Notbetrieb direkt zur Maschine, der eine eigene Ablage hat)
+  if (adoptAppTheme()) return Promise.resolve();
   const opts = [
     ['material', 'Material', 'Leiste unten mit Beschriftung, runde Formen, flache Anzeigen'],
     ['xenia', 'Xenia', 'Wie die Oberfläche der Maschine: Manometer, Navigation mit Symbolen'],

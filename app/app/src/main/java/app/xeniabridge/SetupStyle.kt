@@ -82,6 +82,19 @@ object SetupStyle {
         }
     }
 
+    /** Knopf im Design der App außerhalb des Einrichtungs-Bildschirms (z. B. „Keine Verbindung“) */
+    fun styleButton(a: Activity, b: Button, filled: Boolean) {
+        val t = WidgetTheme.load(a)
+        button(b, t, font(a, t, R.font.open_sans_semibold, Typeface.create("sans-serif-medium", Typeface.NORMAL)), a.resources.displayMetrics.density, filled)
+    }
+
+    /** Schrift des Designs (Xenia: Open Sans, sonst Systemschrift) */
+    fun typeface(a: Activity, bold: Boolean): Typeface {
+        val t = WidgetTheme.load(a)
+        return if (bold) font(a, t, R.font.open_sans_semibold, Typeface.create("sans-serif-medium", Typeface.NORMAL))
+        else font(a, t, R.font.open_sans_regular, Typeface.create("sans-serif", Typeface.NORMAL))
+    }
+
     private fun font(a: Activity, t: WidgetTheme, id: Int, material: Typeface): Typeface =
         if (t.xenia) runCatching { a.resources.getFont(id) }.getOrDefault(material) else material
 

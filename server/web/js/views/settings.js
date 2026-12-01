@@ -32,7 +32,8 @@ export function settingsView(root) {
       listButton('toggle', 'Leiste & Ansicht', 'Tabs der Leiste, Mühle, Waage und Pflege ausblenden', go('/einstellungen/ansicht')),
       widgetAlarmButton(unsubs),
       appUpdateItem(unsubs),
-      direct && android ? listButton('wifi', 'App-Verbindung', 'Server-Adresse und Anmeldung der Android-App', () => window.XeniaApp.reauth()) : null),
+      // Android-App: Verbindung (mit Server oder direkt im Heimnetz) immer hier erreichbar, auch ohne Server
+      android ? listButton('wifi', 'App-Verbindung', direct ? 'Direkt im Heimnetz – Server oder IP-Adressen ändern' : 'Mit Server – Adresse, Anmeldung oder direkt im Heimnetz', () => window.XeniaApp.reauth()) : null),
     // Nach Aufgaben, häufig Genutztes oben; jede Seite mit einklappbaren Bereichen, der meistgenutzte aufgeklappt
     ...group('Espressomaschine',
       listButton('thermo', 'Temperaturen & Druck', 'Brühgruppe, Brühkessel, Dampfkessel, Pumpe & Bezugszeit', go('/einstellungen/temperaturen')),
@@ -47,7 +48,6 @@ export function settingsView(root) {
       listButton('shield', 'Sicherheit', 'Passwort, angemeldete Geräte, HTTPS, Funktionen', go('/einstellungen/sicherheit')),
       listButton('info', 'System', 'Version und Aktualisierung, Zeitzone, Sicherung, Protokoll', go('/einstellungen/system')))),
     ...(direct ? [] : group('Konto',
-      android ? listButton('wifi', 'App-Verbindung ändern', 'Server-Adresse und Anmeldung der Android-App', () => window.XeniaApp.reauth()) : null,
       listButton('logout', 'Abmelden', null, logout))),
     direct ? h('div', { class: 'card low muted small', style: { 'margin-top': '12px' } }, 'Direkt-Modus: Die App spricht Maschine und Mühle ohne Server im Heimnetz an. Server-Einstellungen gibt es dabei nicht.') : null,
     h('p', { class: 'muted small', style: { 'text-align': 'center', 'margin-top': '24px' } }, `Xenios ${store.server?.version || ''}`));

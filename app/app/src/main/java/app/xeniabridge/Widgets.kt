@@ -69,7 +69,7 @@ object Widgets {
     /** Was gezeichnet wird: Zustand oder Fehler */
     /** note: Hinweis statt des Zustands, solange ein Schaltbefehl läuft (z. B. „Schaltet ein …“) */
     /** dim: gedämpfte Phase des Pulsierens, solange ein Schaltbefehl auf Bestätigung wartet */
-    private class Data(val s: Api.State?, val error: String?, val login: Boolean, val noSteam: Boolean, val direct: Boolean, val note: String? = null, val dim: Boolean = false) {
+    private class Data(val s: Api.State?, val error: String?, val login: Boolean, val noSteam: Boolean, val direct: Boolean, val note: String? = null, val dim: Boolean = false, val detail: String? = null) {
         val raw: JSONObject? get() = s?.raw
     }
 
@@ -126,7 +126,9 @@ object Widgets {
             val fails = prefs.widgetFails + 1
             prefs.widgetFails = fails
             if (login || !quiet || fails > QUIET_FAILS) {
-                render(context, Data(null, if (login) context.getString(R.string.state_login) else Api.message(e), login, prefs.noSteamOn, prefs.direct))
+                val (title, cause) = Api.problem(e, prefs.direct)
+                render(context, if (login) Data(null, context.getString(R.string.state_login), true, prefs.noSteamOn, prefs.direct)
+                    else Data(null, title, false, prefs.noSteamOn, prefs.direct, detail = cause))
             }
             if (!login) schedule(context, retryDelay(fails))
             null
@@ -442,7 +444,7 @@ object Widgets {
     }
 
     private fun stateLabel(s: Api.State): String = when {
-        !s.online -> "Offline"
+        !s.online -> "Keine Verbindung"
         s.shot -> "Bezug läuft"
         s.isOff -> "Aus"
         s.isEco -> "Eco"
@@ -464,11 +466,36 @@ object Widgets {
     /** Zusatzdaten fehlen: Direkt-Modus (kein Server) oder Server zu alt (vor 2.12.13) */
     private fun missing(d: Data, what: String) = if (d.raw == null) "$what nur mit Server" else "Server aktualisieren (ab 2.12.13)"
 
+    /**
+     * Kein Zustand: abgemeldet oder keine Verbindung. Deutlich: Symbol, „Keine Verbindung“, darunter die Ursache
+     * (Server bzw. Maschine nicht erreichbar) und „Antippen: erneut versuchen“ – in flachen Widgets in einer Zeile.
+     */
     private fun drawError(p: WidgetPainter, d: Data) {
         val pad = WidgetSpecs.PAD
         val r = RectF(pad, pad, p.wDp - pad, p.hDp - pad)
-        p.textMid(if (d.login) "Xenios – ${d.error}" else (d.error ?: "Fehler"), r, 12f, p.t.muted, 0, Paint.Align.CENTER)
-        if (!d.login && p.hDp > 70) p.text("Antippen zum Neuladen", r.centerX(), r.bottom - 2, 10f, p.t.outline, 0, Paint.Align.CENTER)
+        if (d.login) {
+            p.textMid("Xenios – ${d.error}", r, 12f, p.t.muted, 0, Paint.Align.CENTER)
+            return
+        }
+        val title = d.error ?: "Fehler"
+        val cause = d.detail
+        if (r.height() < 44f) {
+            // 4×1 und kleiner: Symbol links, Text in einer Zeile
+            val ic = min(20f, r.height())
+            p.icon(R.drawable.wi_cloud_off, r.left, r.centerY() - ic / 2, ic, p.t.danger)
+            p.textMid(if (cause != null) "$title · $cause" else title, RectF(r.left + ic + 8, r.top, r.right, r.bottom), 12f, p.t.onSurface, 1, maxW = r.width() - ic - 8)
+            return
+        }
+        val ic = min(28f, r.height() / 3)
+        val lines = listOfNotNull(title, cause).size + if (r.height() > 90f) 1 else 0
+        val block = ic + 6 + lines * 16f
+        var y = r.centerY() - block / 2
+        p.icon(R.drawable.wi_cloud_off, r.centerX() - ic / 2, y, ic, p.t.danger)
+        y += ic + 6
+        p.text(title, r.centerX(), y + 12, 14f, p.t.onSurface, 1, Paint.Align.CENTER, maxW = r.width())
+        y += 16f
+        if (cause != null) { p.text(cause, r.centerX(), y + 12, 11.5f, p.t.muted, 0, Paint.Align.CENTER, maxW = r.width()); y += 16f }
+        if (r.height() > 90f) p.text("Antippen: erneut versuchen", r.centerX(), y + 12, 10f, p.t.outline, 0, Paint.Align.CENTER, maxW = r.width())
     }
 
     private fun drawPower(p: WidgetPainter, s: Api.State, title: String, noSteam: Boolean = false, note: String? = null, dim: Boolean = false) {
@@ -480,9 +507,10 @@ object Widgets {
         val on = s.isOn || s.isEco
         val circle = if (on) p.t.primary else p.t.highest
         p.roundRect(RectF(r.left, r.centerY() - d / 2, r.left + d, r.centerY() + d / 2), d / 2, if (dim) p.withAlpha(circle, 0.55f) else circle)
-        p.icon(R.drawable.wi_power, r.left + d / 2 - 11, r.centerY() - 11, 22f, if (on) p.t.onPrimary else p.t.onSurface)
+        p.icon(if (s.online) R.drawable.wi_power else R.drawable.wi_cloud_off, r.left + d / 2 - 11, r.centerY() - 11, 22f, if (on) p.t.onPrimary else if (s.online) p.t.onSurface else p.t.danger)
         val tx = RectF(r.left + d + 10, r.top, r.right, r.bottom)
-        val sub = if (s.online && !s.isOff && s.group != null) "${fmt(s.group)} °C${if (noSteam && !s.steamOn) " · ohne Dampf" else ""}"
+        val sub = if (!s.online) "Maschine nicht erreichbar"
+            else if (!s.isOff && s.group != null) "${fmt(s.group)} °C${if (noSteam && !s.steamOn) " · ohne Dampf" else ""}"
             else if (noSteam && s.online) "ohne Dampf" else null
         val label = note ?: stateLabel(s)
         if (sub == null || note != null) p.textMid(label, tx, 14f, p.t.onSurface, 1)
@@ -527,12 +555,13 @@ object Widgets {
             val dia = min(46f, st.height())
             val on = s.isOn || s.isEco
             p.roundRect(RectF(st.left, st.centerY() - dia / 2, st.left + dia, st.centerY() + dia / 2), dia / 2, if (on) p.t.primary else p.t.highest)
-            p.icon(R.drawable.wi_power, st.left + dia / 2 - 12, st.centerY() - 12, 24f, if (on) p.t.onPrimary else p.t.onSurface)
+            p.icon(if (s.online) R.drawable.wi_power else R.drawable.wi_cloud_off, st.left + dia / 2 - 12, st.centerY() - 12, 24f, if (on) p.t.onPrimary else if (s.online) p.t.onSurface else p.t.danger)
             val tx = RectF(st.left + dia + 12, st.top, st.right, st.bottom)
             p.textMid(label, RectF(tx.left, tx.top, tx.right, tx.centerY() + 4), 22f, p.t.onSurface, 1)
             val parts = mutableListOf<String>()
             if (s.online && !s.isOff && s.group != null) parts += "Brühgruppe ${fmt(s.group)} °C"
             if (s.online && s.steamOn && s.steam != null) parts += "Dampf ${fmt(s.steam, 2)} bar"
+            if (!s.online) parts += "Maschine nicht erreichbar – aus oder nicht im WLAN?"
             if (parts.isEmpty()) parts += s.nextAt?.let { "Nächstes Einschalten ${java.text.SimpleDateFormat("EE HH:mm", Locale.GERMANY).format(java.util.Date(it))}" } ?: "Kein Einschalten geplant"
             p.textMid(parts.joinToString(" · "), RectF(tx.left, tx.centerY() + 4, tx.right, tx.bottom), 11.5f, p.t.muted)
         }

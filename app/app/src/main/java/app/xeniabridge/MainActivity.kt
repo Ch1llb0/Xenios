@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -49,6 +51,12 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var errorShown = false
+    /** Bildschirm „Keine Verbindung“ statt leerer Seite mit Fehlerdialog */
+    private lateinit var offline: OfflineScreen
+    /** Lädt die Seite nicht in dieser Zeit (z. B. Server im WLAN nicht erreichbar, Tunnel hängt): „Keine Verbindung“ */
+    private val loadTimeout = Handler(Looper.getMainLooper())
+    private var pageDone = false
+    private var lastPath = "/"
     /** Notbetrieb: Server nicht erreichbar, Web-App aus der APK spricht die Maschine direkt an (Modus bleibt „Server“). */
     @Volatile private var fallback = false
     private val direct: Boolean get() = prefs.direct || fallback
@@ -73,6 +81,11 @@ class MainActivity : Activity() {
         web.setBackgroundColor(getColor(R.color.surface))
         frame.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         setContentView(frame)
+        offline = OfflineScreen(this, frame,
+            reachable = { Api.serverReachable(applicationContext) },
+            onBack = { load(intent, fresh = true) },
+            onSetup = { openSetup() },
+            onDirect = if (prefs.machineIp.isNullOrBlank()) null else ({ enterFallback(lastPath) }))
         // Android 15 zeichnet randlos: Inhalt nicht unter Status- und Navigationsleiste legen
         frame.setOnApplyWindowInsetsListener { v, insets ->
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
@@ -120,6 +133,7 @@ class MainActivity : Activity() {
     /** Adresse wählen (lokal, falls im WLAN erreichbar) – im Hintergrund, dann laden. */
     private fun load(intent: Intent?, fresh: Boolean) {
         val path = intent?.getStringExtra(EXTRA_PATH)?.takeIf { it.startsWith("/") } ?: "/"
+        lastPath = path
         if (prefs.direct) {
             // Direkt-Modus: Web-App aus der APK, Geräte-Zugriff über die Brücke
             web.loadUrl(DIRECT_ORIGIN + path)
@@ -127,13 +141,33 @@ class MainActivity : Activity() {
         }
         fallback = false
         val app = applicationContext
+        // Bis die Seite steht: „Verbindet …“ statt einer leeren grauen Fläche
+        offline.showConnecting()
         thread(name = "xenia-base") {
-            val base = try { Api.activeBase(app, fresh) } catch (_: Exception) { prefs.bases.firstOrNull() }
+            // Vorab nachsehen, ob der Server antwortet: sonst wartet die WebView minutenlang auf eine leere Seite.
+            // Antwortet er nicht, bleibt die App bei der gewählten Verbindung und zeigt „Keine Verbindung“ (der
+            // Notbetrieb direkt zur Maschine startet nur auf Wunsch, über den Knopf dort).
+            val base = try { Api.reachableBase(app, fresh) } catch (_: Exception) { null }
             runOnUiThread {
-                if (base != null && !isFinishing) web.loadUrl(base.trimEnd('/') + path)
+                if (isFinishing) return@runOnUiThread
+                if (base == null) {
+                    offline.show(addresses())
+                    return@runOnUiThread
+                }
+                pageDone = false
+                web.loadUrl(base.trimEnd('/') + path)
+                loadTimeout.removeCallbacksAndMessages(null)
+                loadTimeout.postDelayed({
+                    if (pageDone || isFinishing) return@postDelayed
+                    web.stopLoading()
+                    offline.show("Die Seite lädt nicht (Zeitüberschreitung).\n${addresses()}")
+                }, 25_000)
             }
         }
     }
+
+    private fun addresses() = "Versucht: ${prefs.bases.joinToString(", ")}"
+
 
     /** Token als Cookie für alle Adressen des Servers (https: __Host-xs, http im Heimnetz: xs). */
     private fun setCookies() {
@@ -197,6 +231,8 @@ class MainActivity : Activity() {
         if (::web.isInitialized) web.evaluateJavascript("window.dispatchEvent(new Event('xenios-exact-alarms'))", null)
         // App-Update: nach erteilter Erlaubnis weiter, höchstens einmal am Tag von selbst prüfen
         if (::web.isInitialized) AppUpdate.resume(this)
+        // zurück in der App, während „Keine Verbindung“ angezeigt wird: gleich neu versuchen
+        if (::offline.isInitialized && offline.shown) offline.check()
     }
 
     override fun onPause() {
@@ -208,6 +244,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        loadTimeout.removeCallbacksAndMessages(null)
+        if (::offline.isInitialized) offline.hide()
         if (AppUpdate.onChange === updateListener) AppUpdate.onChange = null
         if (::web.isInitialized) web.destroy()
         super.onDestroy()
@@ -266,6 +304,8 @@ class MainActivity : Activity() {
     }
 
     private fun showLoadError(message: String) {
+        // Mit Server: Bildschirm „Keine Verbindung“; im Direkt-Modus (Seite aus der APK) wie bisher ein Dialog
+        if (!direct) { loadTimeout.removeCallbacksAndMessages(null); offline.show("$message\n${addresses()}"); return }
         if (errorShown || isFinishing) return
         errorShown = true
         AlertDialog.Builder(this)
@@ -308,13 +348,20 @@ class MainActivity : Activity() {
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (!request.isForMainFrame) return
-            if (enterFallback(request.url.path)) return
             showLoadError(error.description?.toString() ?: "Unbekannter Fehler")
         }
 
         // Tunnel steht, Server dahinter nicht (Cloudflare liefert dann eine eigene Fehlerseite)
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-            if (request.isForMainFrame && response.statusCode in Api.SERVER_DOWN) enterFallback(request.url.path)
+            if (request.isForMainFrame && response.statusCode in Api.SERVER_DOWN) {
+                showLoadError("Der Server antwortet mit Fehler ${response.statusCode} (z. B. Tunnel steht, Server dahinter nicht).")
+            }
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            pageDone = true
+            if (!url.startsWith("about:")) offline.hideConnecting()
+            loadTimeout.removeCallbacksAndMessages(null)
         }
     }
 
@@ -363,6 +410,9 @@ class MainActivity : Activity() {
     /** Für die Web-App: „window.XeniaApp“. Anmeldung öffnen, Wecker, im Direkt-Modus HTTP zu Maschine/Mühle und Dateien speichern. */
     private inner class Bridge {
         /** Farben und Manometer-Design der App für die Widgets (JSON, hell und dunkel); Widgets neu zeichnen */
+        @JavascriptInterface
+        fun savedTheme(): String = prefs.widgetTheme ?: ""
+
         @JavascriptInterface
         fun setTheme(json: String) {
             if (json.length > 20_000) return
