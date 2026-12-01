@@ -165,6 +165,11 @@ svg.icon.s20 { width: 20px; height: 20px; }
 .badge.ok { background: rgba(46,157,79,.16); color: var(--success); }
 .badge.warn { background: rgba(178,106,0,.15); color: var(--warning); }
 .badge.bad { background: var(--danger-container); color: var(--danger); }
+.badge.neutral { background: var(--surface-container-highest); color: var(--on-surface-variant); }
+/* Bluetooth-Waage koppeln (Einstellungen → Bezüge & Waage → Waage, alte Xenia) */
+.scale-head { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 6px; }
+.scale-head .t { font-weight: 500; }
+.scale-pair .scale-name { color: var(--success); }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 24px;
@@ -707,6 +712,7 @@ code.fp { font: 11px/1.4 ui-monospace, Consolas, monospace; overflow-wrap: anywh
 .dash > .empty { grid-column: 1 / -1; }
 .dash-cfg-ctl { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .dash-cfg-ctl .small-select { padding: 4px 6px; font-size: 12px; max-width: 112px; }
+.care .small-select { min-width: 9.5em; } /* Erinnerung und Rückspülen gleich breit */
 .dash-control { display: grid; gap: 6px; align-content: start; }
 .dash-control .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .seg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; border-radius: 22px; border: 1px solid var(--outline-variant, rgba(127,127,127,.4)); background: transparent; color: var(--on-surface); font: inherit; font-weight: 600; cursor: pointer; position: relative; overflow: hidden; }

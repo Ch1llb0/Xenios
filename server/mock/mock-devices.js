@@ -30,7 +30,7 @@ export function createMockXenia({ speed = 1, api = 'bbs', pages = false } = {}) 
     },
     switches: { SWITCH_SET_LEFT_LEFT_0: 2, SWITCH_SET_LEFT_LEFT_1: 0, SWITCH_SET_RIGHT_LEFT_0: 8, SWITCH_SET_RIGHT_LEFT_1: 0, SWITCH_SET_RIGHT_RIGHT_0: 7, SWITCH_SET_RIGHT_RIGHT_1: 0, MA_BEVERAGE_WEIGHT_SGL_INT_SCALE: 18, MA_BEVERAGE_WEIGHT_DBL_INT_SCALE: 40 },
     timers: { MA_SET_TIMER_ECO_MA: 20, MA_SET_TIMER_POWERDOWN: 10 },
-    tz: 322, view: 1, extractions: 350, energy: 0.729577, tank: 1, ble: 0, // ble: Bluetooth-Waage an der DBL verbunden
+    tz: 322, view: 1, extractions: 350, energy: 0.729577, tank: 1, ble: 0, scaleName: '', scaleAuto: 1, scaleNearby: [{ name: 'BOOKOO_SC_U 572298', address: 'f0:12:34:56:78:9a', signal: -54 }, { name: 'BOOKOO_SC_M 113077', address: 'f0:12:34:56:78:9b', signal: -78 }], // ble: Bluetooth-Waage an der DBL verbunden (ältere Firmware); scaleName: gekoppelte Waage (neuere Firmware, BLE bleibt 0)
     scripts: { 12: { title: 'Blooming Espresso', content: '1;13;3 40 2000;12 4000;4 9000 25000;6;7;' }, 17: { title: '6 Bar', content: '1;13;4 6000 30000;6;7;' } },
     editId: 'none', paddle: false, brewing: null, log: [],
     dbl: { TI_MONDAY_ON1: (6 << 16) | (30 << 8), TI_MONDAY_ON1_BOILER: 1, TI_SATURDAY_ON1: (8 << 16), TI_SATURDAY_ON1_BOILER: 3, TI_SATURDAY_ON2: (14 << 16), TI_SATURDAY_ON2_BOILER: 1 }, // Timer der DBL-Firmware
@@ -150,7 +150,7 @@ export function createMockXenia({ speed = 1, api = 'bbs', pages = false } = {}) 
             return ok();
           case 'GET /api/v2/pump': return json(pick(['PU_SET_BREW_TIMER_1', 'PU_SET_MAX_TIMER', 'PU_MODE']));
           case 'POST /api/v2/pump': return setFrom(['PU_SET_BREW_TIMER_1', 'PU_SET_MAX_TIMER', 'PU_MODE']);
-          case 'GET /api/v2/machine': return json({ MA_TYPE: 3, MA_SUBTYPE: 0, MA_EXTRACTIONS: s.extractions, MA_OPERATING_HOURS: 2440, MA_EXTRACTIONS_START: 0, ...pick(['MA_FIX_WATER_SUPPLY', 'MA_HEATUP_FLUSH_DURATION', 'MA_BOILER_START_MODE', 'MA_EXTENDED_THERMAL_STABILITY', 'MA_SET_TIMER_ECO_MA', 'MA_SET_TIMER_POWERDOWN', 'MA_MAX_AMPERE', 'PU_SET_BREW_TIMER_1']), MA_ENERGY_TOTAL_KWH: s.energy, FW_VERSION_MAJOR: 4, FW_VERSION_MINOR: 159, PU_SET_QUANTITY_MEASUREMENT: 2, ESP_FW_MAJOR: 3, ESP_FW_MINOR: 63, BLE: s.ble, MA_DELAY: 0, BT_SCALE_NAME: '', MA_SN: 'none' });
+          case 'GET /api/v2/machine': return json({ MA_TYPE: 3, MA_SUBTYPE: 0, MA_EXTRACTIONS: s.extractions, MA_OPERATING_HOURS: 2440, MA_EXTRACTIONS_START: 0, ...pick(['MA_FIX_WATER_SUPPLY', 'MA_HEATUP_FLUSH_DURATION', 'MA_BOILER_START_MODE', 'MA_EXTENDED_THERMAL_STABILITY', 'MA_SET_TIMER_ECO_MA', 'MA_SET_TIMER_POWERDOWN', 'MA_MAX_AMPERE', 'PU_SET_BREW_TIMER_1']), MA_ENERGY_TOTAL_KWH: s.energy, FW_VERSION_MAJOR: 4, FW_VERSION_MINOR: 159, PU_SET_QUANTITY_MEASUREMENT: 2, ESP_FW_MAJOR: 3, ESP_FW_MINOR: 63, BLE: s.ble, MA_DELAY: 0, BT_SCALE_NAME: s.scaleName, MA_SN: 'none' });
           case 'POST /api/v2/machine': return setFrom(['MA_HEATUP_FLUSH_DURATION', 'MA_SET_TIMER_ECO_MA', 'MA_SET_TIMER_POWERDOWN', 'MA_FIX_WATER_SUPPLY', 'MA_MAX_AMPERE', 'MA_BOILER_START_MODE', 'MA_EXTENDED_THERMAL_STABILITY']);
           case 'POST /api/v2/incdec': return setFrom(['BG_SET_TEMP', 'BB_SET_TEMP']);
           case 'POST /api/v2/incdecsb': return setFrom(['SB_SET_PRESS']);
@@ -165,15 +165,29 @@ export function createMockXenia({ speed = 1, api = 'bbs', pages = false } = {}) 
       switch (key) {
         case 'GET /api/v2/status': return json({ MA_STATUS: s.MA_STATUS });
         case 'GET /api/v2/diagram/get': case 'GET /api/v2/diagram_get': return json(live());
-        case 'GET /api/v2/overview': return json({ MA_EXTRACTIONS: s.extractions, MA_OPERATING_HOURS: 20, MA_STATUS: s.MA_STATUS, MA_CLOCK: clock(), MA_CUR_PWR: 0, MA_MAX_PWR: 10, MA_ENERGY_TOTAL_KWH: s.energy, BG_SENS_TEMP_A: r1(s.bg), BG_LEVEL_PW_CONTROL: 0, PU_SENS_PRESS: r1(s.pump), PU_LEVEL_PW_CONTROL: s.pumpPw, PU_SET_LEVEL_PW_CONTROL: 0, PU_SENS_FLOW_METER_ML: r1(s.flowMl), SB_SENS_PRESS: r1(s.sb), BB_SENS_TEMP_A: r1(s.bb), BB_LEVEL_PW_CONTROL: 0, SB_STATUS: s.SB_STATUS, MA_LAST_EXTRACTION_ML: '', MA_SET_TIMER_POWERDOWN: s.timers.MA_SET_TIMER_POWERDOWN, PU_SENS_SCALE_VOLUME: r1(s.scale), SCALE_WEIGHT: r1(s.scale), PU_SENS_SCALE_RATE: s.brewing && s.brewing.t > 6000 ? 1.8 : 0, PU_SENS_FLOW_METER_VOLUME: r1(s.flowMl), PU_SENS_FLOW_METER_FLOWRATE: s.brewing ? 2 : 0 });
+        case 'GET /api/v2/overview': return json({ MA_EXTRACTIONS: s.extractions, MA_OPERATING_HOURS: 20, MA_STATUS: s.MA_STATUS, MA_CLOCK: clock(), MA_CUR_PWR: 0, MA_MAX_PWR: 10, MA_ENERGY_TOTAL_KWH: s.energy, BG_SENS_TEMP_A: r1(s.bg), BG_LEVEL_PW_CONTROL: 0, PU_SENS_PRESS: r1(s.pump), PU_LEVEL_PW_CONTROL: s.pumpPw, PU_SET_LEVEL_PW_CONTROL: 0, PU_SENS_FLOW_METER_ML: r1(s.flowMl), SB_SENS_PRESS: r1(s.sb), BB_SENS_TEMP_A: r1(s.bb), BB_LEVEL_PW_CONTROL: 0, SB_STATUS: s.SB_STATUS, MA_LAST_EXTRACTION_ML: '', MA_SET_TIMER_POWERDOWN: s.timers.MA_SET_TIMER_POWERDOWN, PU_SENS_SCALE_VOLUME: r1(s.scale), SCALE_SIGN: s.ble || s.scaleName ? 43 : 0, SCALE_WEIGHT: r1(s.scale), PU_SENS_SCALE_RATE: s.brewing && s.brewing.t > 6000 ? 1.8 : 0, PU_SENS_FLOW_METER_VOLUME: r1(s.flowMl), PU_SENS_FLOW_METER_FLOWRATE: s.brewing ? 2 : 0 });
         case 'GET /api/v2/overview_single': return json({ BG_SET_TEMP: g.BG_SET_TEMP, BG_TEMPERATURE_OFFSET: 3, PU_SET_PRESS: 9, BB_OFFSET_TO_BG: 0, BB_TEMPERATURE_OFFSET: 3, PU_SENS_WATER_TANK_LEVEL: s.tank, SB_SET_PRESS: g.SB_SET_PRESS, BB_SET_TEMP: g.BB_SET_TEMP, PSP: 70, MA_MAC: '00:11:22:33:44:55', MA_EXTRACTIONS_START: 0, POP_UP: 0 });
         case 'GET /api/v2/general': return json({ ...g, SB_STATUS: s.SB_STATUS, MA_STATUS: s.MA_STATUS, VIEW: s.view });
         case 'POST /api/v2/general':
           for (const [k, v] of Object.entries(j)) if (k in g) g[k] = Number(v);
           return ok();
+        // Bluetooth-Waage der DBL (Seite „Waage“ der Original-Oberfläche)
+        case 'GET /api/v2/scale': if (!classic) return htmlPage();
+          return json({ DEVICE_NAME: s.scaleNearby.map((x) => x.name), ADDRESS: s.scaleNearby.map((x) => x.address), SIGNAL: s.scaleNearby.map((x) => x.signal), SC_AUTOCONNECT: s.scaleAuto, connected_device: s.scaleName });
+        case 'GET /api/v2/scale/status': if (!classic) return htmlPage();
+          return json({ connected_device: s.scaleName, SC_AUTOCONNECT: s.scaleAuto, DEF_GR: '', DEF_GR_AIGD: 8.5, MA_STATUS: s.MA_STATUS, PIC_URL: '' });
+        case 'POST /api/v2/scale/connect': {
+          if (!classic) return htmlPage();
+          const dev = s.scaleNearby.find((x) => x.address === String(j.address));
+          if (!dev) { res.writeHead(500); res.end(); return; }
+          setTimeout(() => { s.scaleName = dev.name; }, 300); // die echte DBL braucht einige Sekunden
+          return ok();
+        }
+        case 'GET /api/v2/scale/disconnect': if (!classic) return htmlPage(); s.scaleName = ''; return ok();
+        case 'POST /api/v2/scale/autoconnect': if (!classic) return htmlPage(); s.scaleAuto = Number(j.SC_AUTOCONNECT) ? 1 : 0; return ok();
         case 'GET /api/v2/machine': return json(classic
           ? { MA_TYPE: 2, MA_FIX_WATER_SUPPLY: 0, MA_HEATUP_FLUSH_EN: 0, MA_SET_TIMER_ECO_MA: s.timers.MA_SET_TIMER_ECO_MA, MA_SET_TIMER_POWERDOWN: s.timers.MA_SET_TIMER_POWERDOWN, MA_MAX_AMPERE: 10, MA_ENERGY_TOTAL_KWH: s.energy, FW_VERSION_MAJOR: 4, FW_VERSION_MINOR: 22, ESP_FW_MAJOR: 3, ESP_FW_MINOR: 22, MA_SN: 'none' }
-          : { MA_TYPE: 3, MA_SUBTYPE: 1, MA_EXTRACTIONS: s.extractions, MA_OPERATING_HOURS: 20, MA_EXTRACTIONS_START: 0, MA_FIX_WATER_SUPPLY: 0, MA_HEATUP_FLUSH_DURATION: 0, MA_BOILER_START_MODE: g.MA_BOILER_START_MODE, MA_EXTENDED_THERMAL_STABILITY: 0, MA_SET_TIMER_ECO_MA: s.timers.MA_SET_TIMER_ECO_MA, MA_SET_TIMER_POWERDOWN: s.timers.MA_SET_TIMER_POWERDOWN, MA_MAX_AMPERE: 10, MA_ENERGY_TOTAL_KWH: s.energy, PU_SET_BREW_TIMER_1: 37, FW_VERSION_MAJOR: 4, FW_VERSION_MINOR: 226, PU_SET_QUANTITY_MEASUREMENT: 3, ESP_FW_MAJOR: 3, ESP_FW_MINOR: 87, BLE: 0, MA_DELAY: -1, BT_SCALE_NAME: '', MA_SN: '000000001234' });
+          : { MA_TYPE: 3, MA_SUBTYPE: 1, MA_EXTRACTIONS: s.extractions, MA_OPERATING_HOURS: 20, MA_EXTRACTIONS_START: 0, MA_FIX_WATER_SUPPLY: 0, MA_HEATUP_FLUSH_DURATION: 0, MA_BOILER_START_MODE: g.MA_BOILER_START_MODE, MA_EXTENDED_THERMAL_STABILITY: 0, MA_SET_TIMER_ECO_MA: s.timers.MA_SET_TIMER_ECO_MA, MA_SET_TIMER_POWERDOWN: s.timers.MA_SET_TIMER_POWERDOWN, MA_MAX_AMPERE: 10, MA_ENERGY_TOTAL_KWH: s.energy, PU_SET_BREW_TIMER_1: 37, FW_VERSION_MAJOR: 4, FW_VERSION_MINOR: 226, PU_SET_QUANTITY_MEASUREMENT: 3, ESP_FW_MAJOR: 3, ESP_FW_MINOR: 87, BLE: 0, MA_DELAY: -1, BT_SCALE_NAME: s.scaleName, MA_SN: '000000001234' });
         case 'POST /api/v2/machine':
           if ('MA_SET_TIMER_ECO_MA' in j) s.timers.MA_SET_TIMER_ECO_MA = Number(j.MA_SET_TIMER_ECO_MA);
           if ('MA_SET_TIMER_POWERDOWN' in j) s.timers.MA_SET_TIMER_POWERDOWN = Number(j.MA_SET_TIMER_POWERDOWN);

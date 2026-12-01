@@ -136,6 +136,13 @@ test('Backflush-Erinnerung und IDs für alte Einträge', () => {
   assert.equal(b.shotsSince, 0);
   assert.throws(() => m.setMaintenance({ intervalDays: 0 }), /1 bis 60/);
   assert.equal(m.setMaintenance({ intervalDays: 3 }).backflush.intervalDays, 3);
+  // Runden je Backflush: Standard 10, einstellbar 1–20, Intervall bleibt dabei
+  assert.equal(m.maintenance().backflush.cycles, 10);
+  assert.equal(m.setMaintenance({ cycles: 4 }).backflush.cycles, 4);
+  assert.equal(m.maintenance().backflush.intervalDays, 3);
+  assert.throws(() => m.setMaintenance({ cycles: 0 }), /1 bis 20/);
+  assert.throws(() => m.setMaintenance({ cycles: 21 }), /1 bis 20/);
+  assert.throws(() => m.setMaintenance({}), /Nichts/);
 });
 
 test('Einstell-Assistent: Geschmack × Stärke, Verlauf derselben Bohne', () => {

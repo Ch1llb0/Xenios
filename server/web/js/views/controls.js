@@ -39,6 +39,10 @@ const DBL_BUTTONS = [
   { key: 'RIGHT_RIGHT', no: 4, label: 'Rechts ▶', lever: 'right', dir: 1 },
 ];
 
+// Standardbelegung der DBL wie „Reset“ auf der Schalter-Seite der Original-Oberfläche: ③ und ① keine,
+// ④ kurz Espresso (Skript 1), lang Espresso endlos (Skript 2)
+const DBL_DEFAULT_SWITCHES = { LEFT_LEFT: { short: 0, long: 0 }, RIGHT_LEFT: { short: 0, long: 0 }, RIGHT_RIGHT: { short: 1, long: 2 } };
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 function s(tag, attrs = {}, ...children) {
   const el = document.createElementNS(SVG_NS, tag);
@@ -412,7 +416,7 @@ function switchesTab(root) {
     try {
       const [sw, sc] = await Promise.all([api('/api/machine/switches'), api('/api/machine/scripts')]);
       const options = [
-        ...Object.entries(sc.builtin).map(([id, title]) => ({ id: Number(id), title: classic && id === '7' && sw.singleDoseG ? `${title} ${sw.singleDoseG} g/ml` : classic && id === '8' && sw.doubleDoseG ? `${title} ${sw.doubleDoseG} g/ml` : title })),
+        ...Object.entries(sc.builtin).map(([id, title]) => ({ id: Number(id), title: classic && id === '7' && sw.singleDoseG ? `${title} ${sw.singleDoseG} g` : classic && id === '8' && sw.doubleDoseG ? `${title} ${sw.doubleDoseG} g` : title })),
         ...sc.scripts.filter((x) => x.id > 9).map((x) => ({ id: x.id, title: x.title })),
       ];
       const nm = (id) => options.find((o) => o.id === id)?.title || (id ? `Skript ${id}` : 'Keine');
@@ -432,6 +436,20 @@ function switchesTab(root) {
           saveBtn.disabled = false;
         }
       } }, icon('check', 's18'), 'Belegung speichern');
+      // Alte Xenia: Standardbelegung wiederherstellen (wie „Reset“ der Original-Oberfläche), gleich gespeichert
+      const resetBtn = classic ? h('button', { class: 'btn text wide', onclick: async () => {
+        if (!(await confirmDialog('Belegung zurücksetzen?', '④ Schalter rechts nach rechts: kurz „Espresso“, lang „Espresso endlos“. ① und ③ ohne Belegung. ② bleibt Ein/Aus.', 'Zurücksetzen'))) return;
+        resetBtn.disabled = true;
+        try {
+          await api('/api/machine/switches', { method: 'PUT', body: { buttons: DBL_DEFAULT_SWITCHES } });
+          snackbar('Standardbelegung gespeichert');
+          root.replaceChildren();
+          switchesTab(root);
+        } catch (e) {
+          snackbar(e.message);
+          resetBtn.disabled = false;
+        }
+      } }, icon('refresh', 's18'), 'Zurücksetzen') : null;
 
       const cards = {};
       let selected = null;
@@ -477,7 +495,8 @@ function switchesTab(root) {
           h('div', { class: 'machine-wrap' }, svg,
             directMode || !look.editButton ? null : h('button', { class: 'btn text', type: 'button', onclick: () => navigate('/einstellungen/modell#aussehen') }, icon('settings', 's18'), 'Ansicht ändern')),
           grid,
-          editable ? saveBtn : h('p', { class: 'muted small' }, 'Ändern ist in der Server-Konfiguration deaktiviert.')));
+          editable ? saveBtn : h('p', { class: 'muted small' }, 'Ändern ist in der Server-Konfiguration deaktiviert.'),
+          editable ? resetBtn : null));
     } catch (e) {
       box.replaceChildren(h('div', { class: 'empty' }, e.message));
     }

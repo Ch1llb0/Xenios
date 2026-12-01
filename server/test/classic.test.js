@@ -139,3 +139,34 @@ test('Server-Info: keine Mühle, alte API', async () => {
   assert.equal(r.json.server.grinder.enabled, false);
   assert.equal(r.json.machine.api, 'classic');
 });
+
+test('Bluetooth-Waage der DBL: Liste, verbinden, trennen, automatisch verbinden', async () => {
+  let r = await call('GET', '/api/machine/scale');
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.connected, null);
+  assert.equal(r.json.autoconnect, true);
+  assert.deepEqual(r.json.devices.map((d) => [d.name, d.signal]), [['BOOKOO_SC_U 572298', -54], ['BOOKOO_SC_M 113077', -78]]);
+  const address = r.json.devices[0].address;
+  r = await call('POST', '/api/machine/scale/connect', { address });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.connected, 'BOOKOO_SC_U 572298');
+  assert.equal(xenia.state.scaleName, 'BOOKOO_SC_U 572298');
+  assert.deepEqual(app.machine.state.scaleLink, { connected: true, name: 'BOOKOO_SC_U 572298' }, 'Status-Kachel sofort aktuell');
+  r = await call('POST', '/api/machine/scale/connect', { address: 'f0:00:00:00:00:00' });
+  assert.notEqual(r.status, 200, 'unbekannte Waage');
+  r = await call('PUT', '/api/machine/scale/autoconnect', { on: false });
+  assert.equal(r.status, 200);
+  assert.equal(xenia.state.scaleAuto, 0);
+  r = await call('POST', '/api/machine/scale/disconnect');
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.connected, null);
+  assert.equal(app.machine.state.scaleLink.connected, false);
+  assert.equal((await call('POST', '/api/machine/scale/connect', { address: 'x y' })).status, 400);
+});
+
+test('DBL: Tastenbelegung zurücksetzen (Standard wie „Reset“ der Original-Oberfläche)', async () => {
+  const r = await call('PUT', '/api/machine/switches', { buttons: { LEFT_LEFT: { short: 0, long: 0 }, RIGHT_LEFT: { short: 0, long: 0 }, RIGHT_RIGHT: { short: 1, long: 2 } } });
+  assert.equal(r.status, 200, r.text);
+  const sw = (await call('GET', '/api/machine/switches')).json.buttons;
+  assert.deepEqual([sw.LEFT_LEFT, sw.RIGHT_LEFT, sw.RIGHT_RIGHT], [{ short: 0, long: 0 }, { short: 0, long: 0 }, { short: 1, long: 2 }]);
+});

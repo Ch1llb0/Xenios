@@ -59,6 +59,11 @@ export function deviceRoutes(route, { machine, grinder, cfg }) {
   route('POST', '/api/machine/paddle', async ({ body }) => machine.paddlePower(body.level));
   route('POST', '/api/machine/paddle/stop', async () => machine.paddleStop());
   route('GET', '/api/machine/details', async () => machine.details());
+  // Bluetooth-Waage der alten Xenia: suchen/Liste, verbinden, trennen, automatisch verbinden
+  route('GET', '/api/machine/scale', async () => machine.scaleList());
+  route('POST', '/api/machine/scale/connect', async ({ body }) => machine.scaleConnect(body.address));
+  route('POST', '/api/machine/scale/disconnect', async () => machine.scaleDisconnect());
+  route('PUT', '/api/machine/scale/autoconnect', async ({ body }) => machine.scaleAutoconnect(Boolean(body.on)));
   route('GET', '/api/raw/machine/(.+)', async ({ rawMatch }) => {
     const name = rawMatch[1];
     if (!RAW_READ.includes(name)) throw httpError(403, 'Dieser Endpunkt ist nicht freigegeben');

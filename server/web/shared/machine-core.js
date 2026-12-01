@@ -669,23 +669,100 @@ export class Machine extends Emitter {
     this.emit('state');
   }
 
-  // Alte Xenia: alle 10 s nachsehen, ob die Bluetooth-Waage verbunden ist. Ein Gewicht ungleich 0 zählt sofort.
+  // Alte Xenia: Ist die Bluetooth-Waage verbunden? Wie auf der Seite der Maschine selbst: Name der gekoppelten Waage
+  // (BT_SCALE_NAME in /api/v2/machine, leer ohne Waage; alle 10 s gelesen). Sofort sichtbar an der Live-Abfrage:
+  // Vorzeichen der Waage (SCALE_SIGN „+“/„-“, 0 ohne Waage). BLE nur für ältere Firmware (neuere meldet immer 0).
+  // Ein Gewicht allein zählt nicht als Verbindung.
   async _readScaleLink(d) {
     if (this.apiId !== 'classic') return;
-    const weighs = (num(d?.SCALE_WEIGHT) || 0) !== 0;
+    const sign = num(d?.SCALE_SIGN);
+    const signed = sign !== null && sign !== 0;
     if (Date.now() >= (this._scaleLinkAt || 0)) {
       this._scaleLinkAt = Date.now() + 10_000;
       try {
         const mm = await this.client.get('/api/v2/machine');
         if (mm && 'BLE' in mm) this._ble = (num(mm.BLE) || 0) > 0;
+        if (mm && 'BT_SCALE_NAME' in mm) this._scaleName = String(mm.BT_SCALE_NAME ?? '').trim();
       } catch { /* optional */ }
     }
-    if (this._ble === undefined && !weighs) return;
-    const connected = Boolean(this._ble) || weighs;
-    if (this.state.scaleLink?.connected !== connected) {
-      this.state.scaleLink = { connected };
+    if (this._ble === undefined && this._scaleName === undefined && sign === null) return;
+    const connected = Boolean(this._ble) || Boolean(this._scaleName) || signed;
+    const name = connected ? this._scaleName || null : null;
+    if (this.state.scaleLink?.connected !== connected || (this.state.scaleLink?.name ?? null) !== name) {
+      this.state.scaleLink = { connected, name };
       this.emit('state');
     }
+  }
+
+  // --- Bluetooth-Waage der alten Xenia koppeln (wie die Seite „Waage“ der Original-Oberfläche) -------------------
+  // GET /api/v2/scale sucht und liefert die gefundenen Waagen (DEVICE_NAME, ADDRESS, SIGNAL je als Liste), dazu die
+  // verbundene (connected_device) und SC_AUTOCONNECT. Verbinden: POST /api/v2/scale/connect {address}; trennen:
+  // GET /api/v2/scale/disconnect; automatisch verbinden: POST /api/v2/scale/autoconnect {SC_AUTOCONNECT}.
+  _scaleOnly(write) {
+    if (this.apiId !== 'classic') throw httpError(404, 'Nur bei der alten Xenia (DBL)');
+    if (write && !this.features.settings) throw httpError(403, 'Einstellungen ändern ist deaktiviert');
+  }
+
+  _scaleFrom(d) {
+    const list = (k) => (Array.isArray(d?.[k]) ? d[k] : []);
+    const names = list('DEVICE_NAME');
+    const devices = names.map((name, i) => ({ name: String(name ?? '').trim(), address: String(list('ADDRESS')[i] ?? ''), signal: num(list('SIGNAL')[i]) }))
+      .filter((x) => x.name && x.address);
+    const connected = String(d?.connected_device ?? '').trim() || null;
+    return { connected, autoconnect: Number(d?.SC_AUTOCONNECT) === 1, devices };
+  }
+
+  // Zustand übernehmen: die nächste Abfrage meldet die Verbindung ohnehin, so ist sie sofort sichtbar
+  _scaleNote(connected) {
+    this._scaleName = connected || '';
+    this._scaleLinkAt = Date.now() + 10_000;
+    const link = { connected: Boolean(connected || this._ble), name: connected || null };
+    if (JSON.stringify(link) !== JSON.stringify(this.state.scaleLink)) { this.state.scaleLink = link; this.emit('state'); }
+  }
+
+  async scaleList() {
+    this._scaleOnly(false);
+    const r = this._scaleFrom(await this.client.get('/api/v2/scale'));
+    this._scaleNote(r.connected);
+    return r;
+  }
+
+  // Nach Verbinden/Trennen meldet die Xenia den neuen Zustand erst nach einigen Sekunden: kurz nachsehen
+  async _scaleWait(ok, ms = 8000) {
+    const until = Date.now() + ms;
+    let st = {};
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 700));
+      try { st = await this.client.get('/api/v2/scale/status'); } catch { continue; }
+      if (ok(String(st.connected_device ?? '').trim())) break;
+    }
+    const connected = String(st.connected_device ?? '').trim() || null;
+    this._scaleNote(connected);
+    return { connected, autoconnect: Number(st.SC_AUTOCONNECT) === 1 };
+  }
+
+  async scaleConnect(address) {
+    this._scaleOnly(true);
+    const a = String(address ?? '').trim();
+    if (!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(a) && !/^[\w:.-]{1,40}$/.test(a)) throw httpError(400, 'Ungültige Adresse der Waage');
+    this._lastAppAction = Date.now();
+    await this.client.post('/api/v2/scale/connect', { address: a });
+    const r = await this._scaleWait((name) => Boolean(name));
+    if (!r.connected) throw httpError(502, 'Die Waage hat sich nicht verbunden. Ist sie eingeschaltet und in der Nähe?');
+    return r;
+  }
+
+  async scaleDisconnect() {
+    this._scaleOnly(true);
+    this._lastAppAction = Date.now();
+    await this.client.get('/api/v2/scale/disconnect');
+    return this._scaleWait((name) => !name, 5000);
+  }
+
+  async scaleAutoconnect(on) {
+    this._scaleOnly(true);
+    await this.client.post('/api/v2/scale/autoconnect', { SC_AUTOCONNECT: on ? 1 : 0 });
+    return { autoconnect: Boolean(on) };
   }
 
   snapshot() {
@@ -1050,11 +1127,12 @@ export class Machine extends Emitter {
   maintenance() {
     const m = this.history.data.maintenance || {};
     const intervalDays = m.intervalDays ?? 7;
+    const cycles = m.cycles ?? BACKFLUSH.cycles; // Runden je Backflush (einstellbar, Standard 10)
     const last = m.backflushAt ? Date.parse(m.backflushAt) : null;
     const since = (t) => this.history.data.shots.filter((s) => !last || Date.parse(s.endedAt) > t).length;
     const daysSince = last ? Math.floor((Date.now() - last) / 86400e3) : null;
     return {
-      backflush: { lastAt: m.backflushAt ?? null, daysSince, shotsSince: last ? since(last) : null, intervalDays, due: daysSince === null || daysSince >= intervalDays },
+      backflush: { lastAt: m.backflushAt ?? null, daysSince, shotsSince: last ? since(last) : null, intervalDays, cycles, due: daysSince === null || daysSince >= intervalDays },
     };
   }
 
@@ -1064,10 +1142,20 @@ export class Machine extends Emitter {
     return this.maintenance();
   }
 
-  setMaintenance({ intervalDays }) {
-    const d = Number(intervalDays);
-    if (!(Number.isInteger(d) && d >= 1 && d <= 60)) throw httpError(400, 'Intervall: 1 bis 60 Tage');
-    this.history.data.maintenance = { ...(this.history.data.maintenance || {}), intervalDays: d };
+  setMaintenance({ intervalDays, cycles }) {
+    const next = {};
+    if (intervalDays !== undefined) {
+      const d = Number(intervalDays);
+      if (!(Number.isInteger(d) && d >= 1 && d <= 60)) throw httpError(400, 'Intervall: 1 bis 60 Tage');
+      next.intervalDays = d;
+    }
+    if (cycles !== undefined) {
+      const c = Number(cycles);
+      if (!(Number.isInteger(c) && c >= 1 && c <= 20)) throw httpError(400, 'Backflush: 1 bis 20 Runden');
+      next.cycles = c;
+    }
+    if (!Object.keys(next).length) throw httpError(400, 'Nichts zu ändern');
+    this.history.data.maintenance = { ...(this.history.data.maintenance || {}), ...next };
     this.history.save();
     return this.maintenance();
   }
@@ -1644,7 +1732,7 @@ export class Machine extends Emitter {
     if (!this.features.paddle) throw httpError(403, 'Backflush braucht die Paddle-Steuerung, sie ist deaktiviert');
     if (this._backflush) throw httpError(409, 'Backflush läuft schon');
     if (this.state.status !== 1) throw httpError(409, 'Maschine muss eingeschaltet und bereit sein');
-    const run = { stop: false };
+    const run = { stop: false, cycles: this.maintenance().backflush.cycles };
     this._backflush = run;
     this._backflushLoop(run)
       .catch((e) => {
@@ -1656,7 +1744,7 @@ export class Machine extends Emitter {
         this.state.backflush = null;
         this.emit('state');
       });
-    return { ok: true, cycles: BACKFLUSH.cycles };
+    return { ok: true, cycles: run.cycles };
   }
 
   stopBackflush() {
@@ -1665,7 +1753,8 @@ export class Machine extends Emitter {
   }
 
   async _backflushLoop(run) {
-    const { cycles, level, bar, holdMs, restMs, maxPumpMs } = BACKFLUSH;
+    const { level, bar, holdMs, restMs, maxPumpMs } = BACKFLUSH;
+    const cycles = run.cycles ?? BACKFLUSH.cycles;
     const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
     const pump = (lv) => this.client.post('/api/v2/paddle/pumppower', { PU_SET_LEVEL_PW_CONTROL: lv });
     const release = async () => {

@@ -1,7 +1,7 @@
 // Einstellungen: die Hauptseite ist nur eine Übersicht in drei Gruppen (App, Espressomaschine, Server); jeder Eintrag
 // öffnet eine eigene Seite. Seiten mit Werten des Servers stehen in views/server.js.
 import { h, icon, fmt, fmtInt, snackbar, switchEl, sliderRow, ago } from '../ui.js';
-import { api, store, isClassic, classicPages } from '../api.js';
+import { api, store, isClassic, classicPages, subscribe } from '../api.js';
 import { logout, applyTheme, localStorageGet, localStorageSet, inAndroidApp, navigate, navChoices, THEME_DEFAULTS, uiPalette, gaugeKey, gaugeChoice } from '../app.js';
 import { hiddenTabs, setTabHidden, COMPONENTS, isHidden, setComponentHidden, noSteamOn, setNoSteamOn, onPrefs } from '../prefs.js';
 
@@ -70,9 +70,11 @@ export function viewPrefsView(root) {
 // Bezüge & Waage: Aufzeichnung (gilt auf dem Server bzw. im Direkt-Modus in der App) und Zielgewicht der Waage
 export function shotPrefsView(root) {
   const features = store.server?.features || {};
+  const unsubs = [];
   root.append(h('div', { class: 'folds' },
     openFold(fold('Bezüge', 'shotlog', shotFilterCard())),
-    isHidden('scale') ? null : fold('Waage', 'scale', scaleCard(features))));
+    isHidden('scale') ? null : fold('Waage', 'scale', scaleCard(features, unsubs))));
+  return () => unsubs.forEach((u) => u());
 }
 
 // Wi-Fi & Firmware ohne Server (Direkt-Modus); mit Server unter „Modell, Aussehen & Firmware“
@@ -287,7 +289,7 @@ export function deviceFolds() {
 }
 
 // Waage: Zielgewicht der Standardbezüge (Skripte 7/8). Die DBL-Oberfläche kennt sie nur als feste Werte.
-function scaleCard(features) {
+function scaleCard(features, unsubs = []) {
   const box = h('div', {}, h('div', { class: 'muted small' }, 'Lade …'));
   (async () => {
     try {
@@ -296,12 +298,13 @@ function scaleCard(features) {
       const single = h('input', { class: 'text', type: 'number', min: 1, max: 199, step: 0.5, value: sw.singleDoseG ?? '' });
       const double = h('input', { class: 'text', type: 'number', min: 1, max: 199, step: 0.5, value: sw.doubleDoseG ?? '' });
       box.replaceChildren(
-        h('p', { class: 'muted small' }, classic
-          ? 'Die Xenia DBL hat keine eingebaute Waage. Gewicht und Fluss kommen von einer per Bluetooth verbundenen Waage (z. B. Bookoo), die in der Original-Oberfläche unter „Waage“ gekoppelt wird. Ohne Waage misst die Maschine die Menge in ml.'
+        classic ? scalePairing(features, unsubs) : null,
+        h('p', { class: 'muted small', style: classic ? { 'margin-top': '14px' } : null }, classic
+          ? 'Gewicht und Fluss kommen von der per Bluetooth verbundenen Waage.'
           : 'Zielgewicht der Standardbezüge mit der internen Waage.'),
         h('div', { class: 'row' },
-          h('label', { class: 'field grow' }, h('span', {}, classic ? 'Single (g bzw. ml)' : 'Einfache Dosis (g)'), single),
-          h('label', { class: 'field grow' }, h('span', {}, classic ? 'Double (g bzw. ml)' : 'Doppelte Dosis (g)'), double)),
+          h('label', { class: 'field grow' }, h('span', {}, classic ? 'Single (g)' : 'Einfache Dosis (g)'), single),
+          h('label', { class: 'field grow' }, h('span', {}, classic ? 'Double (g)' : 'Doppelte Dosis (g)'), double)),
         h('div', { style: { height: '12px' } }),
         h('button', { class: 'btn filled wide', disabled: !features.settings, onclick: async () => {
           try {
@@ -320,6 +323,66 @@ function scaleCard(features) {
     }
   })();
   return box;
+}
+
+// Alte Xenia (DBL): Bluetooth-Waage koppeln wie auf der Seite „Waage“ der Original-Oberfläche – verbundenes Gerät mit
+// „Trennen“, „Automatisch verbinden“, Waagen in der Nähe mit Signalstärke und „Verbinden“. Die Suche läuft beim
+// Öffnen (wie dort) und mit „Erneut suchen“; der Verbindungszustand folgt laufend der Live-Abfrage.
+function scalePairing(features, unsubs) {
+  let data = null;
+  let busy = null; // Adresse beim Verbinden, 'disconnect', 'scan'
+  const head = h('div', { class: 'list' });
+  const list = h('div', { class: 'list' });
+  const scanBtn = h('button', { type: 'button', class: 'btn text', onclick: () => scan() }, icon('refresh', 's18'), 'Erneut suchen');
+  const may = features.settings !== false;
+  const signal = (d) => (Number.isFinite(d) ? `${d} dBm · ${d > -60 ? 'sehr gut' : d > -70 ? 'gut' : d > -80 ? 'schwach' : 'sehr schwach'}` : '');
+  const item = (title, sub, right, cls) => h('div', { class: 'list-item' }, h('span', { class: 'lead' }, icon('scale')),
+    h('div', { class: 'grow' }, h('div', { class: `title${cls ? ` ${cls}` : ''}` }, title), sub ? h('div', { class: 'sub' }, sub) : null), right);
+  const connectedName = () => (store.machine?.scaleLink?.connected ? store.machine.scaleLink.name || data?.connected || null : null);
+  async function act(kind, fn) {
+    busy = kind;
+    paint();
+    try {
+      const r = await fn();
+      if (data && r && 'connected' in r) data.connected = r.connected;
+      if (data && r && 'autoconnect' in r) data.autoconnect = r.autoconnect;
+    } catch (e) { snackbar(e.message); }
+    busy = null;
+    paint();
+  }
+  async function scan() {
+    busy = 'scan';
+    paint();
+    try { data = await api('/api/machine/scale'); } catch (e) { snackbar(e.message); }
+    busy = null;
+    paint();
+  }
+  function paint() {
+    const name = connectedName();
+    const auto = switchEl({ checked: Boolean(data?.autoconnect), label: 'Automatisch verbinden', disabled: !may || !data,
+      onChange: (on) => act('auto', () => api('/api/machine/scale/autoconnect', { method: 'PUT', body: { on } })) });
+    head.replaceChildren(
+      name ? item(name, 'Verbunden mit der Xenia', may ? h('button', { type: 'button', class: `btn tonal${busy === 'disconnect' ? ' loading' : ''}`, disabled: Boolean(busy),
+        onclick: () => act('disconnect', () => api('/api/machine/scale/disconnect', { method: 'POST' })) }, 'Trennen') : h('span', { class: 'badge ok' }, 'verbunden'), 'scale-name')
+        : item('Keine Waage verbunden', 'Waage einschalten und unten auswählen', h('span', { class: 'badge neutral' }, 'getrennt')),
+      item('Automatisch verbinden', 'Die Xenia verbindet sich selbst mit der zuletzt verbundenen Waage, sobald sie eingeschaltet ist', auto));
+    head.lastChild.querySelector('.lead').replaceChildren(icon('refresh'));
+    scanBtn.disabled = Boolean(busy);
+    scanBtn.classList.toggle('loading', busy === 'scan');
+    const devs = data?.devices || [];
+    list.replaceChildren(...(!data ? [h('div', { class: 'muted small' }, busy === 'scan' ? 'Sucht Waagen …' : 'Noch nicht gesucht')]
+      : !devs.length ? [h('div', { class: 'muted small' }, 'Keine Waage gefunden. Ist sie eingeschaltet und in der Nähe der Xenia?')]
+        : devs.map((d) => item(d.name, signal(d.signal), name && d.name === name ? h('span', { class: 'badge ok' }, 'verbunden')
+          : h('button', { type: 'button', class: `btn filled${busy === d.address ? ' loading' : ''}`, disabled: !may || Boolean(busy),
+            onclick: () => act(d.address, () => api('/api/machine/scale/connect', { method: 'POST', body: { address: d.address } })) }, 'Verbinden')))));
+  }
+  unsubs.push(subscribe((part) => { if (part === 'machine' || part === 'all') { const n = connectedName(); if (n !== paint.last) { paint.last = n; paint(); } } }));
+  paint();
+  scan();
+  return h('div', { class: 'scale-pair' }, head,
+    h('div', { class: 'scale-head' }, h('span', { class: 't' }, 'Waagen in der Nähe'), scanBtn),
+    list,
+    may ? null : h('p', { class: 'muted small' }, 'Verbinden und Trennen ist unter Einstellungen → Sicherheit → Funktionen ausgeschaltet.'));
 }
 
 const prefRow = (ic, title, sub, sw) => h('div', { class: 'list-item' }, h('span', { class: 'lead' }, icon(ic)),

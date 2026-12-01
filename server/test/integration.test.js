@@ -492,10 +492,13 @@ test('Backflush über die Pumpensteuerung: Runden, Entlasten, eingetragen; Stopp
     const events = [];
     const onEvent = (e) => events.push(e);
     app.machine.on('event', onEvent);
+    assert.equal((await call('PUT', '/api/maintenance', { cycles: 2 })).json.backflush.cycles, 2);
     let r = await call('POST', '/api/maintenance/backflush/run');
     assert.equal(r.status, 200);
+    assert.equal(r.json.cycles, 2, 'eingestellte Runden');
     assert.equal((await call('POST', '/api/maintenance/backflush/run')).status, 409, 'nur einmal gleichzeitig');
     assert.ok(await until(() => events.some((e) => e.title === 'Backflush fertig'), 15000));
+    assert.match(events.find((e) => e.title === 'Backflush fertig').body, /^2 Runden/);
     const log = xenia.state.log.slice(before);
     assert.ok(log.filter((l) => l.includes('paddle/pumppower')).length > 4, 'Pumpe laufend angesteuert');
     assert.ok(log.filter((l) => l.includes('paddle/stop')).length >= 2, 'jede Runde entlastet');

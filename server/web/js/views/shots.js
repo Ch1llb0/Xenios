@@ -13,7 +13,10 @@ import { quickRate, adviceNote } from './shot-detail.js';
 export async function startBackflush() {
   // Ohne direkte Pumpensteuerung (ältere Firmware der alten Xenia) gar nicht erst nachfragen
   if (!hasPaddle()) return snackbar('Backflush braucht die direkte Pumpensteuerung, diese Xenia hat sie nicht');
-  const content = h('div', {}, h('p', { class: 'muted' }, 'Blindträger installiert?'), h('p', { class: 'muted' }, 'Driptray ausgeleert?'));
+  let cycles = null;
+  try { cycles = (await api('/api/maintenance')).backflush.cycles; } catch { /* ohne Angabe */ }
+  const content = h('div', {}, cycles ? h('p', { class: 'muted' }, `${fmtInt(cycles)} ${cycles === 1 ? 'Runde' : 'Runden'} rückspülen.`) : null,
+    h('p', { class: 'muted' }, 'Blindträger installiert?'), h('p', { class: 'muted' }, 'Driptray ausgeleert?'));
   if (!(await confirmDialog('Backflush starten?', content, 'Starten'))) return;
   try {
     await api('/api/maintenance/backflush/run', { method: 'POST' });
@@ -65,6 +68,12 @@ export function shotsView(root) {
     intervalSel.addEventListener('change', async () => {
       try { await api('/api/maintenance', { method: 'PUT', body: { intervalDays: Number(intervalSel.value) } }); loadCare(); } catch (e) { snackbar(e.message); }
     });
+    // Runden je Backflush (Rückspülen mit Blindsieb); nur mit direkter Pumpensteuerung, sonst gibt es „Starten“ nicht
+    const cyclesSel = h('select', { class: 'text small-select', 'aria-label': 'Runden je Backflush' },
+      [...new Set([3, 5, 8, 10, 12, 15, 20, m.cycles])].sort((a, b) => a - b).map((n) => h('option', { value: n, selected: n === m.cycles }, `${n} ${n === 1 ? 'Runde' : 'Runden'}`)));
+    cyclesSel.addEventListener('change', async () => {
+      try { await api('/api/maintenance', { method: 'PUT', body: { cycles: Number(cyclesSel.value) } }); loadCare(); } catch (e) { snackbar(e.message); }
+    });
     const done = h('button', { class: `btn ${m.due ? 'filled' : 'tonal'}`, onclick: async () => {
       try { await api('/api/maintenance/backflush', { method: 'POST' }); snackbar('Backflush eingetragen'); loadCare(); } catch (e) { snackbar(e.message); }
     } }, icon('check', 's18'), 'Erledigt');
@@ -76,7 +85,8 @@ export function shotsView(root) {
         icon(m.due ? 'warn' : 'check', 's20'),
         h('div', { class: 'grow' }, h('div', {}, m.due ? 'Backflush fällig' : 'Backflush'), h('div', { class: 'small muted' }, status)),
         run, done),
-      h('div', { class: 'row', style: { 'margin-top': '8px' } }, h('span', { class: 'small muted grow' }, 'Erinnerung'), intervalSel)));
+      h('div', { class: 'row', style: { 'margin-top': '8px' } }, h('span', { class: 'small muted grow' }, 'Erinnerung'), intervalSel),
+      hasPaddle() ? h('div', { class: 'row', style: { 'margin-top': '8px' } }, h('span', { class: 'small muted grow' }, 'Rückspülen'), cyclesSel) : null));
   }
 
   // Einstell-Assistent: letzten Bezug mit einem Tipp bewerten, danach die Empfehlung für den nächsten

@@ -208,11 +208,26 @@ test('DBL ende zu ende: Mühle sieht eine neue Xenia, Drehknopf → Bezug an der
 test('DBL ende zu ende: Waage getrennt → Knopf startet nichts, Fehler sichtbar', async () => {
   assert.ok(await until(() => xenia.state.MA_STATUS === 1 && !app.gbs.dbl.brew));
   xenia.state.ble = 0;
-  xenia.state.scale = 0; // ein Gewicht ungleich 0 zählt sonst als verbunden
   app.machine._scaleLinkAt = 0;
   assert.ok(await until(() => app.machine.state.scaleLink?.connected === false));
   const r = await grinder('POST', '/api/v2/scripts/execute', { ID: 9 });
   assert.equal(r.status, 409);
   assert.equal(xenia.state.MA_STATUS, 1);
   assert.match(app.gbs.view().lastError, /Waage/);
+});
+
+test('DBL, neuere Firmware: BLE bleibt 0, Waage am Namen und Vorzeichen erkannt – sofort, ein Gewicht allein zählt nicht', async () => {
+  xenia.state.ble = 0;
+  xenia.state.scale = 12; // Gewicht ohne gekoppelte Waage: nicht verbunden
+  app.machine._scaleLinkAt = 0;
+  assert.ok(await until(() => app.machine.state.scaleLink?.connected === false));
+  xenia.state.scale = 0;
+  // Waage koppelt: Name in /api/v2/machine, Vorzeichen „+“ (43) in der Live-Abfrage; die nächste Prüfung von
+  // /api/v2/machine liegt noch Sekunden entfernt – die Live-Abfrage genügt
+  app.machine._scaleLinkAt = Date.now() + 60_000;
+  xenia.state.scaleName = 'BOOKOO_SC_U 572298';
+  assert.ok(await until(() => app.machine.state.scaleLink?.connected === true), 'verbunden ohne Gewicht und ohne BLE');
+  xenia.state.scaleName = '';
+  app.machine._scaleLinkAt = 0;
+  assert.ok(await until(() => app.machine.state.scaleLink?.connected === false), 'wieder getrennt');
 });
