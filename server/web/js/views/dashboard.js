@@ -85,9 +85,12 @@ function shotFirst(tiles) {
 }
 
 // Platzierung im Raster: Kacheln über die ganze Breite beginnen einen neuen Abschnitt. Schmalere Kacheln füllen
-// einen Abschnitt (so hoch wie seine erste Kachel) spaltenweise: von links nach rechts, in jeder Spalte von oben nach
-// unten. Damit bleibt die Reihenfolge auch beim Schmalerwerden bis zur einspaltigen Ansicht sinnvoll.
-// items: [{ w, h }] (w bereits auf cols begrenzt) → [{ col, row }] (0-basiert)
+// einen Abschnitt spaltenweise: von links nach rechts, in jeder Spalte von oben nach unten. Eine Kachel darf in der
+// obersten freien Zeile des Abschnitts beginnen, auch wenn sie höher ist als der Abschnitt bisher (er wächst dann mit) –
+// sonst landete z. B. ein zweizeiliger Status unter dem einzeiligen Schalter statt daneben. Zum Schluss reicht die
+// unterste Kachel jeder Spalte bis zum Ende ihres Abschnitts, damit nebeneinander stehende Kacheln unten bündig
+// abschließen. Damit bleibt die Reihenfolge auch beim Schmalerwerden bis zur einspaltigen Ansicht sinnvoll.
+// items: [{ w, h }] (w bereits auf cols begrenzt) → [{ col, row, h }] (0-basiert, h ggf. bis zum Abschnittsende)
 export function packTiles(items, cols) {
   const used = [];
   const free = (r, c, w, h) => {
@@ -98,22 +101,40 @@ export function packTiles(items, cols) {
     for (let y = r; y < r + h; y++) { used[y] ||= []; for (let x = c; x < c + w; x++) used[y][x] = true; }
   };
   let bottom = 0;
-  let band = null; // { top, h }
-  return items.map(({ w, h }) => {
+  let band = null; // { top, h, members: [index] }
+  const bands = [];
+  const out = items.map(({ w, h }, i) => {
     let pos = null;
-    if (w < cols && band && h <= band.h) {
+    if (w < cols && band) {
       for (let c = 0; c + w <= cols && !pos; c++) {
-        for (let r = band.top; r + h <= band.top + band.h; r++) if (free(r, c, w, h)) { pos = { col: c, row: r }; break; }
+        for (let r = band.top; r < band.top + band.h; r++) if (free(r, c, w, h)) { pos = { col: c, row: r }; break; }
+      }
+      if (pos) {
+        band.h = Math.max(band.h, pos.row + h - band.top);
+        band.members.push(i);
       }
     }
     if (!pos) {
       pos = { col: 0, row: bottom };
-      band = w < cols ? { top: bottom, h } : null;
+      band = w < cols ? { top: bottom, h, members: [i] } : null;
+      if (band) bands.push(band);
     }
     take(pos.row, pos.col, w, h);
     bottom = Math.max(bottom, pos.row + h);
-    return pos;
+    return { ...pos, h };
   });
+  // unten bündig: Kacheln ohne Nachbarn darunter bis zum Ende ihres Abschnitts verlängern
+  for (const b of bands) {
+    const end = b.top + b.h;
+    for (const i of b.members) {
+      const p = out[i];
+      const w = items[i].w;
+      let h = p.h;
+      while (p.row + h < end && free(p.row + h, p.col, w, 1)) { take(p.row + h, p.col, w, 1); h++; }
+      p.h = h;
+    }
+  }
+  return out;
 }
 
 export function dashboardView(root) {
@@ -155,9 +176,8 @@ export function dashboardView(root) {
     const spots = packTiles(shown.map((b) => ({ w: spanOf(b), h: Math.max(b.h, minH(b.id)) })), cols);
     shown.forEach((b, i) => {
       const w = spanOf(b);
-      const hh = Math.max(b.h, minH(b.id));
       b.el.style.setProperty('grid-column', `${spots[i].col + 1} / span ${w}`);
-      b.el.style.setProperty('grid-row', `${spots[i].row + 1} / span ${hh}`);
+      b.el.style.setProperty('grid-row', `${spots[i].row + 1} / span ${spots[i].h}`);
     });
     grid.style.minHeight = '';
     if (window.scrollY !== keepY) window.scrollTo(0, keepY);
